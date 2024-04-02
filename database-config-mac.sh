@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 #-*-coding: utf-8 -*-
 
+start_docker_desktop() {
+	open -a docker
+}
+
 install_docker() {  
 	brew install --cask docker
-	open -a docker
+	start_docker_desktop
 	if [ $? -eq 0 ];
 	then
 		echo Docker has been Launched
@@ -28,6 +32,7 @@ remove_database() {
 	docker rm $POSTGRES_TEST
 
 	remove_docker_image postgres
+	docker volume prune -f
 
 	echo removed!!!
 }
@@ -40,12 +45,13 @@ remove_docker_image() {
 }
 
 reset_database() {
+	start_docker_desktop
 	remove_database
 	configure_database
 }
 
 configure_database() {
-
+	start_docker_desktop
 	echo Configuring Postgres Database...
 
 	docker run \
