@@ -126,14 +126,14 @@ extension AcronymsController {
         return try await Acronym.query(on: req.db).all()
     }
     
-    func getUserHandler(_ req: Request) async throws -> User {
-        
+    func getUserHandler(_ req: Request) async throws -> User.Public {
+
         guard let acronym = try await Acronym.find(req.parameters.get("acronymID"), on: req.db)
         else {
             throw Abort(.notFound)
         }
         
-        return try await acronym.$user.get(on: req.db)
+        return try await acronym.$user.get(on: req.db).convertToPublic()
         
     }
     

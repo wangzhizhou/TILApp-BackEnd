@@ -5,7 +5,7 @@ import HTMLKitVapor
 func routes(_ app: Application) throws {
     
     // 注册零散的路由，如果太多会不好维护, 路由发生变化时，需要调整的位置比较多
-    if app.environment == .development {
+    if app.environment == .development || app.environment == .testing {
         try scatteredRoutes(app)
     }
     // ---

@@ -38,8 +38,8 @@ final class UserTests: XCTestCase {
             
             XCTAssertEqual(response.status, .ok)
             
-            let users = try response.content.decode([User].self)
-            
+            let users = try response.content.decode([User.Public].self)
+
             XCTAssertEqual(users.count, 2)
             XCTAssertEqual(users[0].name, usersName)
             XCTAssertEqual(users[0].username, usersUsername)
@@ -50,7 +50,7 @@ final class UserTests: XCTestCase {
     
     func testUserCanBeSavedWithAPI() async throws {
         
-        let user = User(name: usersName, username: usersUsername)
+        let user = User(name: usersName, username: usersUsername, password: "password")
         
         try app.test(.POST, usersURI, beforeRequest: { request in
             
@@ -58,8 +58,8 @@ final class UserTests: XCTestCase {
             
         }, afterResponse: { response in
             
-            let receivedUser = try response.content.decode(User.self)
-            
+            let receivedUser = try response.content.decode(User.Public.self)
+
             XCTAssertEqual(response.status, .ok)
             XCTAssertEqual(receivedUser.name, usersName)
             XCTAssertEqual(receivedUser.username, usersUsername)
@@ -67,8 +67,8 @@ final class UserTests: XCTestCase {
             
             try app.test(.GET, usersURI) { response in
                 
-                let users = try response.content.decode([User].self)
-                
+                let users = try response.content.decode([User.Public].self)
+
                 XCTAssertEqual(users.count, 1)
                 XCTAssertEqual(users[0].name, usersName)
                 XCTAssertEqual(users[0].username, usersUsername)
@@ -83,7 +83,7 @@ final class UserTests: XCTestCase {
         
         try app.test(.GET, "\(usersURI)/\(user.id!)") { response in
             
-            let receivedUser = try response.content.decode(User.self)
+            let receivedUser = try response.content.decode(User.Public.self)
             
             XCTAssertEqual(response.status, .ok)
             XCTAssertEqual(receivedUser.name, usersName)

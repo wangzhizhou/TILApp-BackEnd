@@ -17,8 +17,9 @@ final class AcronymTests: XCTestCase {
     
     func testAcronymsCanBeRetrievedFromAPI() async throws {
         let acronym1 = try await Acronym.create(short: acronymShort, long: acronymLong, on: app.db)
-        _ = try await Acronym.create(on: app.db)
-        
+        let user = try await User.create(name: "joker", username: "wangzhizhou", on: app.db)
+        _ = try await Acronym.create(user: user, on: app.db)
+
         try app.test(.GET, acronymsURI, afterResponse: { response in
             let acronyms = try response.content.decode([Acronym].self)
             XCTAssertEqual(acronyms.count, 2)
@@ -63,7 +64,7 @@ final class AcronymTests: XCTestCase {
     
     func testUpdatingAnAcronym() async throws {
         let acronym = try await Acronym.create(short: acronymShort, long: acronymLong, on: app.db)
-        let newUser = try await User.create(on: app.db)
+        let newUser = try await User.create(name: "joker", username: "wangzhizhou", on: app.db)
         let newLong = "Oh My Gosh"
         let updatedAcronymData = CreateAcronymData(short: acronymShort, long: newLong, userID: newUser.id!)
         
@@ -121,8 +122,8 @@ final class AcronymTests: XCTestCase {
     
     func testGetFirstAcronym() async throws {
         let acronym = try await Acronym.create(short: acronymShort, long: acronymLong, on: app.db)
-        _ = try await Acronym.create(on: app.db)
-        _ = try await Acronym.create(on: app.db)
+        let user = try await User.create(name: "joker", username: "wangzhizhou", on: app.db)
+        _ = try await Acronym.create(user: user, on: app.db)
         
         try app.test(.GET, "\(acronymsURI)first", afterResponse: { response in
             let firstAcronym = try response.content.decode(Acronym.self)
@@ -136,7 +137,8 @@ final class AcronymTests: XCTestCase {
         let short2 = "LOL"
         let long2 = "Laugh Out Loud"
         let acronym1 = try await Acronym.create(short: acronymShort, long: acronymLong, on: app.db)
-        let acronym2 = try await Acronym.create(short: short2, long: long2, on: app.db)
+        let user = try await User.create(name: "joker", username: "wangzhizhou", on: app.db)
+        let acronym2 = try await Acronym.create(short: short2, long: long2, user: user, on: app.db)
         
         try app.test(.GET, "\(acronymsURI)sorted", afterResponse: { response in
             let sortedAcronyms = try response.content.decode([Acronym].self)
@@ -150,7 +152,7 @@ final class AcronymTests: XCTestCase {
         let acronym = try await Acronym.create(user: user, on: app.db)
         
         try app.test(.GET, "\(acronymsURI)\(acronym.id!)/user", afterResponse: { response in
-            let acronymsUser = try response.content.decode(User.self)
+            let acronymsUser = try response.content.decode(User.Public.self)
             XCTAssertEqual(acronymsUser.id, user.id)
             XCTAssertEqual(acronymsUser.name, user.name)
             XCTAssertEqual(acronymsUser.username, user.username)

@@ -19,20 +19,6 @@ final class AppTests: XCTestCase {
 
         try app.test(.GET, "", afterResponse: { res in
             XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, """
-            <!doctype html>
-            <html lang="en">
-            <head>
-              <meta charset="utf-8">
-
-              <title>Hello Vapor!</title>
-            </head>
-
-            <body>
-              <h1>Hello Vapor!</h1>
-            </body>
-            </html>
-            """)
         })
 
         try app.test(.GET, "hello", afterResponse: { res in

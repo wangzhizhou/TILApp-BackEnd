@@ -66,7 +66,8 @@ final class CategoryTests: XCTestCase {
         let acronymShort = "OMG"
         let acronymLong = "Oh My God"
         let acronym = try await Acronym.create(short: acronymShort, long: acronymLong, on: app.db)
-        let acronym2 = try await Acronym.create(on: app.db)
+        let user = try await User.create(name: "joker", username: "wangzhizhou", on: app.db)
+        let acronym2 = try await Acronym.create(user: user, on: app.db)
         
         let category = try await Category.create(name: categoryName, on: app.db)
         
