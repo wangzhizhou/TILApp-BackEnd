@@ -63,7 +63,15 @@ extension Collection where Element: User {
     }
 }
 
-
+///
+/// 创建一个带身份认证功能的curl请求示例
+///
+/// ```bash
+/// curl -X POST -u joker:123456 \
+///      -H 'content-type:application/json' \
+///      -d '{"short": "WTF", "long":"what the fuck","userID":"640368AB-AC34-4BE0-8269-9319F701DEDE"}' \
+///     http://localhost:8080/api/acronyms
+/// ```
 extension User: ModelAuthenticatable {
     
     static let usernameKey = \User.$username

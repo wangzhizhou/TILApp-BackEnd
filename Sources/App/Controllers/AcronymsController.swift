@@ -11,10 +11,16 @@ import Fluent
 struct AcronymsController: RouteCollection {
     
     func boot(routes: Vapor.RoutesBuilder) throws {
-        
+
+        let basicAuthMiddleware = User.authenticator()
+
+        let guardAuthMiddleware = User.guardMiddleware()
+
         let acronymsRoutes = routes.grouped("api", "acronyms")
-        
-        acronymsRoutes.post(use: createHandler)
+
+        let protected = acronymsRoutes.grouped(basicAuthMiddleware, guardAuthMiddleware)
+
+        protected.post(use: createHandler)
         
         acronymsRoutes.delete(":acronymID", use: deleteHandler)
         
