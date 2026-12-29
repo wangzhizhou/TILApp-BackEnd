@@ -1,6 +1,5 @@
 import Vapor
 import Fluent
-import Authentication
 
 struct AcronymCreateData: Content {
     let short: String
@@ -8,115 +7,120 @@ struct AcronymCreateData: Content {
 }
 
 struct AcronymsController: RouteCollection {
-    func boot(router: Router) throws {
-        let routeGroup = router.grouped("api", "acronyms")
-        
-        let tokenAuthMiddleware = User.tokenAuthMiddleware()
-        let guardAuthMiddleware = User.guardAuthMiddleware()
+    func boot(routes: RoutesBuilder) throws {
+        let routeGroup = routes.grouped("api", "acronyms")
+
+        let tokenAuthMiddleware = Token.authenticator()
+        let guardAuthMiddleware = User.guardMiddleware()
         let protectd = routeGroup.grouped(tokenAuthMiddleware, guardAuthMiddleware)
-        protectd.post(AcronymCreateData.self, use: createHandler)
-        protectd.put(Acronym.parameter, use: updateHandler)
-        protectd.delete(Acronym.parameter, use: deleteHandler)
-        protectd.post(Acronym.parameter,"categories", Category.parameter, use: addCategoriesHandler)
-        protectd.delete(Acronym.parameter, "categories", Category.parameter, use: removeCategoriesHandler)
-        
+        protectd.post(use: createHandler)
+        protectd.put(":acronymID", use: updateHandler)
+        protectd.delete(":acronymID", use: deleteHandler)
+        protectd.post(":acronymID", "categories", ":categoryID", use: addCategoriesHandler)
+        protectd.delete(":acronymID", "categories", ":categoryID", use: removeCategoriesHandler)
+
         routeGroup.get(use: getAllHandler)
-        routeGroup.get(Acronym.parameter, use: getHandler)
         routeGroup.get("search", use: searchHandler)
         routeGroup.get("first", use: firstHandler)
         routeGroup.get("sorted", use: sortedHandler)
-        routeGroup.get(Acronym.parameter, "user", use: getUserHandler)
-        routeGroup.get(Acronym.parameter, "categories", use: getCagtegoriesHandler)
-    }
-    
-    func createHandler(_ req: Request, data: AcronymCreateData) throws -> Future<Acronym> {
-        let user = try req.requireAuthenticated(User.self)
-        let acronym = try Acronym(short: data.short, long: data.long, userID: user.requireID())
-        return acronym.save(on: req)
-    }
-    
-    func getAllHandler(_ req: Request) throws -> Future<[Acronym]> {
-        return Acronym.query(on: req).all()
+        routeGroup.get(":acronymID", use: getHandler)
+        routeGroup.get(":acronymID", "user", use: getUserHandler)
+        routeGroup.get(":acronymID", "categories", use: getCategoriesHandler)
     }
 
-    func getHandler(_ req: Request) throws -> Future<Acronym> {
-        return try req.parameters.next(Acronym.self)
-    }
-
-    func updateHandler(_ req: Request) throws -> Future<Acronym> {
-        return try flatMap(to: Acronym.self, req.parameters.next(Acronym.self), req.content.decode(AcronymCreateData.self)) { (acronym, updateData) -> Future<Acronym> in
-            acronym.short = updateData.short
-            acronym.long = updateData.long
-            
-            let user = try req.requireAuthenticated(User.self)
-            acronym.userID = try user.requireID()
-            
-            return acronym.save(on: req)
+    private func findAcronym(_ req: Request) async throws -> Acronym {
+        guard let id = req.parameters.get("acronymID", as: Int.self),
+              let acronym = try await Acronym.find(id, on: req.db) else {
+            throw Abort(.notFound)
         }
+        return acronym
     }
 
-    func deleteHandler(_ req: Request) throws -> Future<HTTPStatus> {
-        return try req.parameters.next(Acronym.self)
-            .delete(on: req)
-            .transform(to: HTTPStatus.noContent)
+    private func findCategory(_ req: Request) async throws -> Category {
+        guard let id = req.parameters.get("categoryID", as: Int.self),
+              let category = try await Category.find(id, on: req.db) else {
+            throw Abort(.notFound)
+        }
+        return category
     }
 
-    func searchHandler(_ req: Request) throws -> Future<[Acronym]> {
+    func createHandler(_ req: Request) async throws -> Acronym {
+        let data = try req.content.decode(AcronymCreateData.self)
+        let user = try req.auth.require(User.self)
+        let acronym = try Acronym(short: data.short, long: data.long, userID: user.requireID())
+        try await acronym.save(on: req.db)
+        return acronym
+    }
+
+    func getAllHandler(_ req: Request) async throws -> [Acronym] {
+        return try await Acronym.query(on: req.db).all()
+    }
+
+    func getHandler(_ req: Request) async throws -> Acronym {
+        return try await findAcronym(req)
+    }
+
+    func updateHandler(_ req: Request) async throws -> Acronym {
+        let acronym = try await findAcronym(req)
+        let updateData = try req.content.decode(AcronymCreateData.self)
+        acronym.short = updateData.short
+        acronym.long = updateData.long
+
+        let user = try req.auth.require(User.self)
+        acronym.$user.id = try user.requireID()
+
+        try await acronym.save(on: req.db)
+        return acronym
+    }
+
+    func deleteHandler(_ req: Request) async throws -> HTTPStatus {
+        let acronym = try await findAcronym(req)
+        try await acronym.delete(on: req.db)
+        return .noContent
+    }
+
+    func searchHandler(_ req: Request) async throws -> [Acronym] {
         guard let searchItem = req.query[String.self, at: "term"] else {
             throw Abort(.badRequest)
         }
-        return Acronym.query(on: req).group(.or) { (or) in
-            or.filter(\.short == searchItem)
-            or.filter(\.long == searchItem)
-            }
-            .all()
+        return try await Acronym.query(on: req.db).group(.or) { or in
+            or.filter(\.$short == searchItem)
+            or.filter(\.$long == searchItem)
+        }.all()
     }
-    
-    func firstHandler(_ req: Request) throws -> Future<Acronym> {
-        
-        // 使用unwrap可以简化下面的一坨逻辑
-        return Acronym.query(on: req).first().unwrap(or: Abort(.notFound))
-        
-//        // 不使用unwrap的逻辑实现
-//        return Acronym.query(on: req).first().map(to: Acronym.self) { (acronym)  in
-//            guard let acronym = acronym else {
-//                throw Abort(.notFound)
-//            }
-//            return acronym
-//        }
-    }
-    
-    func sortedHandler(_ req: Request) throws -> Future<[Acronym]> {
-        return Acronym.query(on: req).sort(\.short, .ascending).all()
-    }
-    
-    func getUserHandler(_ req: Request) throws -> Future<User> {
-        return try req.parameters.next(Acronym.self).flatMap(to: User.self) { (acronym) -> Future<User> in
-            return acronym.user.get(on: req)
+
+    func firstHandler(_ req: Request) async throws -> Acronym {
+        guard let acronym = try await Acronym.query(on: req.db).first() else {
+            throw Abort(.notFound)
         }
+        return acronym
     }
-    
-    func addCategoriesHandler(_ req: Request) throws -> Future<HTTPStatus> {
-        return try flatMap(to: HTTPStatus.self,
-                           req.parameters.next(Acronym.self),
-                           req.parameters.next(Category.self)) { (acronym, category) in
-                            return acronym
-                                .categories
-                                .attach(category, on: req)
-                                .transform(to: HTTPStatus.created)
-        }
+
+    func sortedHandler(_ req: Request) async throws -> [Acronym] {
+        return try await Acronym.query(on: req.db).sort(\.$short, .ascending).all()
     }
-    
-    func removeCategoriesHandler(_ req: Request) throws -> Future<HTTPStatus> {
-        return try flatMap(to: HTTPStatus.self, req.parameters.next(Acronym.self), req.parameters.next(Category.self)) { (acronym, category) in
-            return  acronym.categories.detach(category, on: req).transform(to: HTTPStatus.noContent)
-        }
+
+    func getUserHandler(_ req: Request) async throws -> User.Public {
+        let acronym = try await findAcronym(req)
+        return try await acronym.$user.get(on: req.db).convertToPublic()
     }
-    
-    func getCagtegoriesHandler(_ req: Request) throws -> Future<[Category]> {
-        
-        return try req.parameters.next(Acronym.self).flatMap(to: [Category].self) { (acronym) in
-            return try acronym.categories.query(on: req).all()
-        }
+
+    func addCategoriesHandler(_ req: Request) async throws -> HTTPStatus {
+        let acronym = try await findAcronym(req)
+        let category = try await findCategory(req)
+        try await acronym.$categories.attach(category, on: req.db)
+        return .created
+    }
+
+    func removeCategoriesHandler(_ req: Request) async throws -> HTTPStatus {
+        let acronym = try await findAcronym(req)
+        let category = try await findCategory(req)
+        try await acronym.$categories.detach(category, on: req.db)
+        return .noContent
+    }
+
+    func getCategoriesHandler(_ req: Request) async throws -> [Category] {
+        let acronym = try await findAcronym(req)
+        return try await acronym.$categories.query(on: req.db).all()
     }
 }

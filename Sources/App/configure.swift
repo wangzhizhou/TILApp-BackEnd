@@ -1,32 +1,21 @@
-import FluentPostgreSQL
+import Fluent
+import FluentPostgresDriver
 import Vapor
 import Leaf
-import Authentication
 
 /// Called before your application initializes.
-public func configure(_ config: inout Config, _ env: inout Environment, _ services: inout Services) throws {
-    /// Register providers first
-    try services.register(FluentPostgreSQLProvider())
-    try services.register(AuthenticationProvider())
-
-    /// Register routes to the router
-    let router = EngineRouter.default()
-    try routes(router)
-    services.register(router, as: Router.self)
-
+public func configure(_ app: Application) throws {
     /// Register middleware
-    var middlewares = MiddlewareConfig() // Create _empty_ middleware config
-    /// middlewares.use(FileMiddleware.self) // Serves files from `Public/` directory
-    middlewares.use(ErrorMiddleware.self) // Catches errors and converts to HTTP response
-    middlewares.use(FileMiddleware.self) //
-    middlewares.use(SessionsMiddleware.self)
-    services.register(middlewares)
-
+    app.middleware.use(ErrorMiddleware.default(environment: app.environment))
+    app.middleware.use(FileMiddleware(publicDirectory: app.directory.publicDirectory))
+    app.sessions.use(.memory)
+    app.middleware.use(app.sessions.middleware)
+    app.middleware.use(UserSessionAuthenticator())
 
     let databaseName: String
     let databasePort: Int
-    
-    if(env == .testing) {
+
+    if app.environment == .testing {
         databaseName = "vapor-test"
         if let testPort = Environment.get("DATABASE_PORT") {
             databasePort = Int(testPort) ?? 5433
@@ -35,48 +24,31 @@ public func configure(_ config: inout Config, _ env: inout Environment, _ servic
         }
     } else {
         databaseName = Environment.get("DATABASE_NAME") ?? "vapor"
-        databasePort = 5432
+        databasePort = Int(Environment.get("DATABASE_PORT") ?? "") ?? 5432
     }
-    
+
     let username = Environment.get("DATABASE_USERNAME") ?? "vapor"
     let password = Environment.get("DATABASE_PASSWORD") ?? "password"
     let hostname = Environment.get("DATABASE_HOSTNAME") ?? "localhost"
-    
-    /// Register the configured SQLite database to the database config.
-    let databaseConfig = PostgreSQLDatabaseConfig(hostname: hostname,
-                                                  port: databasePort,
-                                                  username: username,
-                                                  database: databaseName,
-                                                  password: password)
-    let database = PostgreSQLDatabase(config: databaseConfig)
-    
-    var databases = DatabasesConfig()
-    databases.add(database: database, as: .psql)
-    services.register(databases)
+
+    let databaseURL = "postgres://\(username):\(password)@\(hostname):\(databasePort)/\(databaseName)"
+    app.databases.use(try .postgres(url: databaseURL), as: .psql)
 
     /// Configure migrations
-    var migrations = MigrationConfig()
-    migrations.add(model: User.self, database: .psql)
-    migrations.add(model: Token.self, database: .psql)
-    migrations.add(model: Acronym.self, database: .psql)
-    migrations.add(model: Category.self, database: .psql)
-    migrations.add(model: AcronymCategoryPivot.self, database: .psql)
-    switch env {
-    case .development, .testing:
-        migrations.add(migration: AdminUser.self, database: .psql)
-    default:
-        break
+    app.migrations.add(CreateUser())
+    app.migrations.add(AddTwitterURLToUser())
+    app.migrations.add(CreateToken())
+    app.migrations.add(CreateAcronym())
+    app.migrations.add(CreateCategory())
+    app.migrations.add(MakeCategoriesUnique())
+    app.migrations.add(CreateAcronymCategoryPivot())
+    if app.environment == .development || app.environment == .testing {
+        app.migrations.add(AdminUser())
     }
-    migrations.add(migration: AddTwitterURLToUser.self, database: .psql)
-    migrations.add(migration: MakeCategoriesUnique.self, database: .psql)
-    services.register(migrations)
 
-    // 添加Fluent命令到CommandConfig中，可以使用字符串作为标识符执行"revert"命令和"migrate"命令
-    var commandConfig  = CommandConfig.default()
-    commandConfig.useFluentCommands()
-    services.register(commandConfig)
-    
-    try services.register(LeafProvider())
-    config.prefer(LeafRenderer.self, for: ViewRenderer.self)
-    config.prefer(MemoryKeyedCache.self, for: KeyedCache.self)
+    /// Register routes to the router
+    try routes(app)
+
+    /// Configure Leaf
+    app.views.use(.leaf)
 }

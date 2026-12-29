@@ -6,8 +6,8 @@
 //
 
 import Vapor
-import Authentication
-import Imperial
+import Fluent
+import ImperialGoogle
 
 struct GoogleUserInfo: Content {
     let email: String
@@ -15,58 +15,53 @@ struct GoogleUserInfo: Content {
 }
 
 extension Google {
-    static func getUser(on req: Request) throws -> Future<GoogleUserInfo> {
+    static func getUser(on req: Request) async throws -> GoogleUserInfo {
         var headers = HTTPHeaders()
-        headers.bearerAuthorization = try BearerAuthorization(token: req.accessToken())
-        
+        let accessToken = try req.accessToken
+        headers.bearerAuthorization = BearerAuthorization(token: accessToken)
+
         let googleAPIURL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
-        
-        return try req.client().get(googleAPIURL, headers: headers).map(to: GoogleUserInfo.self, { res in
-            guard res.http.status == .ok else {
-                if res.http.status == .unauthorized {
-                    throw Abort.redirect(to: "/login-google")
-                } else {
-                    throw Abort(.internalServerError)
-                }
+
+        let res = try await req.client.get(URI(string: googleAPIURL), headers: headers)
+        guard res.status == .ok else {
+            if res.status == .unauthorized {
+                throw Abort.redirect(to: "/login-google")
+            } else {
+                throw Abort(.internalServerError)
             }
-            return try res.content.syncDecode(GoogleUserInfo.self)
-        })
+        }
+        return try res.content.decode(GoogleUserInfo.self)
     }
 }
 
 struct ImperialController: RouteCollection {
-    func boot(router: Router) throws {
-        
+    func boot(routes: RoutesBuilder) throws {
         guard let callbackURL = Environment.get("GOOGLE_CALLBACK_URL") else {
             fatalError("Callback URL not set")
         }
-        
-        try router.oAuth(
+
+        try routes.oAuth(
             from: Google.self,
             authenticate: "login-google",
             callback: callbackURL,
-            scope: ["profile", "email"],
-            completion: processGoogleLogin)
+            scope: ["profile", "email"]
+        ) { req, token in
+            try await processGoogleLogin(req, token: token)
+        }
     }
-    
-    func processGoogleLogin(_ req: Request, token: String) throws -> Future<ResponseEncodable> {
-        return try Google.getUser(on: req).flatMap(to: ResponseEncodable.self, { userInfo in
-            return User.query(on: req).filter(\.username == userInfo.email).first().flatMap(to: ResponseEncodable.self, { foundUser in
-                guard let existingUser = foundUser else {
-                    let user = User(name: userInfo.name, username: userInfo.email, password: "")
-                    return user.save(on: req).map(to: ResponseEncodable.self, { user in
-                        try req.authenticate(user)
-                        return req.redirect(to: "/")
-                    })
-                }
-                
-                try req.authenticateSession(existingUser)
-                return req.future(req.redirect(to: "/"))
-                
-            })
-        })
+
+    func processGoogleLogin(_ req: Request, token: String) async throws -> Response {
+        let userInfo = try await Google.getUser(on: req)
+        if let existingUser = try await User.query(on: req.db).filter(\.$username == userInfo.email).first() {
+            req.auth.login(existingUser)
+            req.session.authenticate(existingUser)
+            return req.redirect(to: "/")
+        }
+
+        let user = User(name: userInfo.name, username: userInfo.email, password: "")
+        try await user.save(on: req.db)
+        req.auth.login(user)
+        req.session.authenticate(user)
+        return req.redirect(to: "/")
     }
 }
-
-
-

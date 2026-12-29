@@ -1,36 +1,37 @@
-#set("content") {
-<h1>#(user.name)</h1>
-<h2>#(user.username)
-    #if(user.twitterURL) {
-    - #(user.twitterURL)
-    }
-</h2>
+#extend("base"):
+    #export("content"):
+        <h1>#(user.name)</h1>
+        <h2>#(user.username)
+            #if(user.twitterURL):
+            - #(user.twitterURL)
+            #endif
+        </h2>
 
-#if(count(acronyms) > 0) {
-    <table class = "table table-bordered table-hover">
-        <thead class="thead-light">
-            <tr>
-                <th>
-                    Short
-                </th>
-                <th>
-                    Long
-                </th>
-            </tr>
-        </thead>
-        <tbody>
-            #for(acronym in acronyms) {
-                <tr>
-                    <td>
-                        <a href="/acronyms/#(acronym.id)">#(acronym.short)</a>
-                    </td>
-                    <td>#(acronym.long)</td>
-                </tr>
-            }
-        </tbody>
-        } else {
+        #if(count(acronyms) > 0):
+            <table class = "table table-bordered table-hover">
+                <thead class="thead-light">
+                    <tr>
+                        <th>
+                            Short
+                        </th>
+                        <th>
+                            Long
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    #for(acronym in acronyms):
+                        <tr>
+                            <td>
+                                <a href="/acronyms/#(acronym.id)">#(acronym.short)</a>
+                            </td>
+                            <td>#(acronym.long)</td>
+                        </tr>
+                    #endfor
+                </tbody>
+            </table>
+        #else:
         <h2>There aren't any acronyms yet!</h2>
-        }
-}
-
-#embed("base")
+        #endif
+    #endexport
+#endextend
