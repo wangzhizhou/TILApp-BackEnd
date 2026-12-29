@@ -5,45 +5,38 @@
 //  Created by joker on 2018/10/22.
 //
 
+import Fluent
 import Vapor
-import FluentPostgreSQL
 
-final class Category: Codable {
+final class Category: Model, Content {
+    static let schema = "categories"
+
+    @ID(custom: "id", generatedBy: .database)
     var id: Int?
+
+    @Field(key: "name")
     var name: String
-    
+
+    @Siblings(through: AcronymCategoryPivot.self, from: \.$category, to: \.$acronym)
+    var acronyms: [Acronym]
+
     init(name: String) {
         self.name = name
     }
+
+    init() {}
 }
 
-extension Category: Parameter {}
-extension Category: Content {}
-extension Category: Migration {}
-extension Category: PostgreSQLModel {}
-
 extension Category {
-    var acronyms: Siblings<Category, Acronym, AcronymCategoryPivot> {
-        return siblings()
-    }
-    
     static func addCategory(_ name: String,
                             to acronym: Acronym,
-                            on req: Request
-        ) throws -> Future<Void> {
-        return Category.query(on: req).filter(\.name == name).first()
-            .flatMap(to: Void.self) { foundCategory in
-                if let existingCategory = foundCategory {
-                    return acronym.categories.attach(existingCategory, on: req)
-                    .transform(to: ())
-                }
-                else {
-                    let category = Category(name: name)
-                    return category.save(on: req).flatMap(to: Void.self) { savedCategory in
-                        return acronym.categories.attach(savedCategory, on: req).transform(to: ())
-                        
-                    }
-                }
+                            on req: Request) async throws {
+        if let existingCategory = try await Category.query(on: req.db).filter(\.$name == name).first() {
+            try await acronym.$categories.attach(existingCategory, on: req.db)
+        } else {
+            let category = Category(name: name)
+            try await category.save(on: req.db)
+            try await acronym.$categories.attach(category, on: req.db)
         }
     }
 }

@@ -6,24 +6,25 @@
 //
 @testable import App
 import Vapor
-import FluentPostgreSQL
-import Crypto
+import Fluent
 
 extension User {
     static func create(
         name: String = "Luke",
         username: String? = nil,
-        on connection: PostgreSQLConnection) throws -> User {
-        var createUsername: String
+        on database: Database
+    ) throws -> User {
+        let createUsername: String
         if let suppliedUsername = username {
             createUsername = suppliedUsername
         } else {
             createUsername = UUID().uuidString
         }
-        let password = try BCrypt.hash("password")
-        
+        let password = try Bcrypt.hash("password")
+
         let user = User(name: name, username: createUsername, password: password)
-        return try user.save(on: connection).wait()
+        try user.save(on: database).wait()
+        return user
     }
 }
 
@@ -32,25 +33,26 @@ extension Acronym {
         short: String = "TIL",
         long: String = "Today I Learned",
         user: User? = nil,
-        on connection: PostgreSQLConnection
-        ) throws -> Acronym {
+        on database: Database
+    ) throws -> Acronym {
         var acronymUser = user
         if acronymUser == nil {
-            acronymUser = try User.create(on: connection)
+            acronymUser = try User.create(on: database)
         }
-        
-        let acronym = Acronym(short: short, long: long, userID: acronymUser!.id!)
-        return try acronym.save(on: connection).wait()
+
+        let acronym = try Acronym(short: short, long: long, userID: acronymUser!.requireID())
+        try acronym.save(on: database).wait()
+        return acronym
     }
 }
 
 extension App.Category {
     static func create(
         name: String = "Random",
-        on connection: PostgreSQLConnection
-        ) throws -> App.Category {
+        on database: Database
+    ) throws -> App.Category {
         let category = Category(name: name)
-        return try category.save(on: connection).wait()
+        try category.save(on: database).wait()
+        return category
     }
 }
-

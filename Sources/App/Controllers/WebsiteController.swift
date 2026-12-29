@@ -8,7 +8,6 @@
 import Vapor
 import Leaf
 import Fluent
-import Authentication
 
 struct IndexContext: Encodable {
     let title: String
@@ -21,7 +20,7 @@ struct AcronymContext: Encodable {
     let title: String
     let acronym: Acronym
     let user: User
-    let categories: Future<[Category]>
+    let categories: [Category]
 }
 
 struct UserContext: Encodable {
@@ -37,13 +36,13 @@ struct AllUsersContext: Encodable {
 
 struct AllCategoriesContext: Encodable {
     let title = "All Categories"
-    let categories: Future<[Category]>
+    let categories: [Category]
 }
 
 struct CategoryConext: Encodable {
     let title: String
     let category: Category
-    let acronyms: Future<[Acronym]>
+    let acronyms: [Acronym]
 }
 
 struct CreateAcronymContext: Encodable {
@@ -55,7 +54,7 @@ struct EditAcronymContext: Encodable {
     let title = "Edit Acronym"
     let acronym: Acronym
     let editing = true
-    let categories: Future<[Category]>
+    let categories: [Category]
 }
 
 struct CreateAcronymData: Content {
@@ -65,11 +64,10 @@ struct CreateAcronymData: Content {
     let csrfToken: String
 }
 
-
 struct LoginContext: Encodable {
     let title = "Log In"
     let loginError: Bool
-    
+
     init(loginError: Bool = false) {
         self.loginError = loginError
     }
@@ -83,7 +81,7 @@ struct LoginPostData: Content {
 struct RegisterContext: Encodable {
     let title = "Register"
     let message: String?
-    
+
     init(message: String? = nil) {
         self.message = message
     }
@@ -97,274 +95,253 @@ struct RegisterData: Content {
     let twitterURL: String?
 }
 
-extension RegisterData: Validatable, Reflectable {
-    static func validations() throws -> Validations<RegisterData> {
-        var validations = Validations(RegisterData.self)
-        try validations.add(\.name, .ascii)
-        try validations.add(\.username, .alphanumeric && .count(3...))
-        try validations.add(\.password, .count(8...))
-        
-        validations.add("passwords match", { (model) in
-            guard model.password == model.confirmPassword else {
-                throw BasicValidationError("passwords don't match")
-            }
-        })
-        return validations
+extension RegisterData: Validatable {
+    static func validations(_ validations: inout Validations) {
+        validations.add("name", as: String.self, is: .ascii)
+        validations.add("username", as: String.self, is: .alphanumeric && .count(3...))
+        validations.add("password", as: String.self, is: .count(8...))
     }
 }
 
 struct WebsiteController: RouteCollection {
-    
-    func boot(router: Router) throws {
-        let authSessionRoutes = router.grouped(User.authSessionsMiddleware())
-        authSessionRoutes.get(use: indexHandler)
-        authSessionRoutes.get("acronyms", Acronym.parameter, use: acronymHandler)
-        authSessionRoutes.get("users", User.parameter, use: userHandler)
-        authSessionRoutes.get("users", use: allUsersHandler)
-        authSessionRoutes.get("categories", use: allCategoriesHandler)
-        authSessionRoutes.get("categories", Category.parameter, use: categoryHandler)
-        authSessionRoutes.get("login", use: loginHandler)
-        authSessionRoutes.post("logout", use: logoutHandler)
-        authSessionRoutes.get("register", use: registerHandler)
-        authSessionRoutes.post(RegisterData.self, at: "register", use: registerPostHandler)
-        
-        let protectedGroup = authSessionRoutes.grouped(RedirectMiddleware<User>(path: "/login"))
+
+    func boot(routes: RoutesBuilder) throws {
+        routes.get(use: indexHandler)
+        routes.get("acronyms", ":acronymID", use: acronymHandler)
+        routes.get("users", ":userID", use: userHandler)
+        routes.get("users", use: allUsersHandler)
+        routes.get("categories", use: allCategoriesHandler)
+        routes.get("categories", ":categoryID", use: categoryHandler)
+        routes.get("login", use: loginHandler)
+        routes.post("logout", use: logoutHandler)
+        routes.get("register", use: registerHandler)
+        routes.post("register", use: registerPostHandler)
+
+        let protectedGroup = routes.grouped(User.redirectMiddleware(path: "/login"))
         protectedGroup.get("acronyms", "create", use: createAcronymHandler)
-        protectedGroup.get("acronyms", Acronym.parameter, "edit", use: editAcronymHandler)
-        protectedGroup.post("acronyms", Acronym.parameter, "edit",  use: editAcronymPostHandler)
-        protectedGroup.post("acronyms", Acronym.parameter, "delete", use: deleteAcronymHandler)
-        protectedGroup.post(CreateAcronymData.self, at: "acronyms", "create", use: createAcronymPostHandler)
-        
-        router.post(LoginPostData.self, at: "login", use: loginPostHandler)
+        protectedGroup.get("acronyms", ":acronymID", "edit", use: editAcronymHandler)
+        protectedGroup.post("acronyms", ":acronymID", "edit", use: editAcronymPostHandler)
+        protectedGroup.post("acronyms", ":acronymID", "delete", use: deleteAcronymHandler)
+        protectedGroup.post("acronyms", "create", use: createAcronymPostHandler)
+
+        routes.post("login", use: loginPostHandler)
     }
-    
-    func indexHandler(_ req: Request) throws -> Future<View> {
-        return Acronym.query(on: req).all()
-            .flatMap(to: View.self) { acronyms in
-                let userLoggedIn = try req.isAuthenticated(User.self)
-                let acronymsData = acronyms.isEmpty ? nil : acronyms
-                let showCookieMessage = req.http.cookies["cookies-accepted"] == nil
-                
-                let context = IndexContext(title: "Homepage",
-                                           acronyms: acronymsData,
-                                           userLoggedIn: userLoggedIn,
-                                           showCookieMessage: showCookieMessage)
-                
-                return try req.view().render("index", context)
+
+    private func findAcronym(_ req: Request) async throws -> Acronym {
+        guard let id = req.parameters.get("acronymID", as: Int.self),
+              let acronym = try await Acronym.find(id, on: req.db) else {
+            throw Abort(.notFound)
         }
+        return acronym
     }
-    
-    func acronymHandler(_ req: Request) throws -> Future<View> {
-        return try req.parameters.next(Acronym.self)
-            .flatMap(to: View.self) { acronym in
-                return acronym.user.get(on: req)
-                    .flatMap(to: View.self) { user in
-                        let categories = try acronym.categories.query(on: req).all()
-                        let context = AcronymContext(
-                            title: acronym.short,
-                            acronym: acronym,
-                            user: user,
-                            categories: categories)
-                        return try req.view().render("acronym", context)
-                }
+
+    private func findUser(_ req: Request) async throws -> User {
+        guard let id = req.parameters.get("userID", as: UUID.self),
+              let user = try await User.find(id, on: req.db) else {
+            throw Abort(.notFound)
         }
+        return user
     }
-    
-    func userHandler(_ req: Request) throws -> Future<View> {
-        return try req.parameters.next(User.self).flatMap(to: View.self) { user in
-            return try user.acronyms.query(on: req).all()
-                .flatMap(to: View.self) { acronyms in
-                    let context = UserContext(title: user.name, user: user, acronyms: acronyms)
-                    return try req.view().render("user", context)
-            }
+
+    private func findCategory(_ req: Request) async throws -> Category {
+        guard let id = req.parameters.get("categoryID", as: Int.self),
+              let category = try await Category.find(id, on: req.db) else {
+            throw Abort(.notFound)
         }
+        return category
     }
-    
-    func allUsersHandler(_ req: Request) throws -> Future<View> {
-        return User.query(on: req).all()
-            .flatMap(to: View.self) { users in
-                let context = AllUsersContext(title: "All Users", users: users)
-                return try req.view().render("allUsers", context)
-        }
+
+    func indexHandler(_ req: Request) async throws -> View {
+        let acronyms = try await Acronym.query(on: req.db).all()
+        let userLoggedIn = req.auth.has(User.self)
+        let acronymsData: [Acronym]? = acronyms.isEmpty ? nil : acronyms
+        let showCookieMessage = req.cookies["cookies-accepted"] == nil
+
+        let context = IndexContext(title: "Homepage",
+                                   acronyms: acronymsData,
+                                   userLoggedIn: userLoggedIn,
+                                   showCookieMessage: showCookieMessage)
+
+        return try await req.view.render("index", context).get()
     }
-    
-    func allCategoriesHandler(_ req: Request) throws -> Future<View> {
-        let categories = Category.query(on: req).all()
+
+    func acronymHandler(_ req: Request) async throws -> View {
+        let acronym = try await findAcronym(req)
+        let user = try await acronym.$user.get(on: req.db)
+        let categories = try await acronym.$categories.query(on: req.db).all()
+        let context = AcronymContext(
+            title: acronym.short,
+            acronym: acronym,
+            user: user,
+            categories: categories)
+        return try await req.view.render("acronym", context).get()
+    }
+
+    func userHandler(_ req: Request) async throws -> View {
+        let user = try await findUser(req)
+        let acronyms = try await user.$acronyms.query(on: req.db).all()
+        let context = UserContext(title: user.name, user: user, acronyms: acronyms)
+        return try await req.view.render("user", context).get()
+    }
+
+    func allUsersHandler(_ req: Request) async throws -> View {
+        let users = try await User.query(on: req.db).all()
+        let context = AllUsersContext(title: "All Users", users: users)
+        return try await req.view.render("allUsers", context).get()
+    }
+
+    func allCategoriesHandler(_ req: Request) async throws -> View {
+        let categories = try await Category.query(on: req.db).all()
         let context = AllCategoriesContext(categories: categories)
-        return try req.view().render("allCategories", context)
+        return try await req.view.render("allCategories", context).get()
     }
-    
-    func categoryHandler(_ req: Request) throws -> Future<View> {
-        return try req.parameters.next(Category.self)
-            .flatMap(to: View.self) { category in
-                let acronyms = try category.acronyms.query(on: req).all()
-                let context = CategoryConext(title: category.name, category: category, acronyms: acronyms)
-                return try req.view().render("category", context)
-        }
+
+    func categoryHandler(_ req: Request) async throws -> View {
+        let category = try await findCategory(req)
+        let acronyms = try await category.$acronyms.query(on: req.db).all()
+        let context = CategoryConext(title: category.name, category: category, acronyms: acronyms)
+        return try await req.view.render("category", context).get()
     }
-    
-    func createAcronymHandler(_ req: Request) throws -> Future<View> {
-        let token = try CryptoRandom().generateData(count: 16).base64EncodedString()
+
+    func createAcronymHandler(_ req: Request) async throws -> View {
+        let token = UUID().uuidString
         let context = CreateAcronymContext(csrfToken: token)
-        try req.session()["CSRF_TOKEN"] = token
-        return try req.view().render("createAcronym", context)
+        req.session.data["CSRF_TOKEN"] = token
+        return try await req.view.render("createAcronym", context).get()
     }
-    
-    func createAcronymPostHandler(_ req: Request, data: CreateAcronymData) throws -> Future<Response> {
-        
-        let expectedToken = try req.session()["CSRF_TOKEN"]
-        try req.session()["CSRF_TOKEN"] = nil
+
+    func createAcronymPostHandler(_ req: Request) async throws -> Response {
+        let data = try req.content.decode(CreateAcronymData.self)
+
+        let expectedToken = req.session.data["CSRF_TOKEN"]
+        req.session.data["CSRF_TOKEN"] = nil
         guard expectedToken == data.csrfToken else {
             throw Abort(.badRequest)
         }
-        
-        let user = try req.requireAuthenticated(User.self)
-        let acronym = try Acronym(short: data.short, long: data.long, userID: user.requireID())
-        
-        return acronym.save(on: req).flatMap(to: Response.self) { acronym in
-            guard let id = acronym.id else {
-                throw Abort(HTTPStatus.internalServerError)
-            }
-            var categorySaves: [Future<Void>] = []
-            for category in data.categories ?? [] {
-                try categorySaves.append(Category.addCategory(category, to: acronym, on: req))
-            }
-            let redirect = req.redirect(to: "/acronyms/\(id)")
-            return categorySaves.flatten(on: req).transform(to: redirect)
+
+        let user = try req.auth.require(User.self)
+        let acronym = Acronym(short: data.short, long: data.long, userID: try user.requireID())
+        try await acronym.save(on: req.db)
+        let id = try acronym.requireID()
+
+        for category in data.categories ?? [] {
+            try await Category.addCategory(category, to: acronym, on: req)
         }
+        return req.redirect(to: "/acronyms/\(id)")
     }
-    
-    func editAcronymHandler(_ req: Request) throws -> Future<View> {
-        return try req.parameters.next(Acronym.self)
-            .flatMap(to: View.self) { acronym in
-                let categories = try acronym.categories.query(on: req).all()
-                let context = EditAcronymContext(acronym: acronym,
-                                                 categories: categories)
-                return try req.view().render("createAcronym", context)
+
+    func editAcronymHandler(_ req: Request) async throws -> View {
+        let acronym = try await findAcronym(req)
+        let categories = try await acronym.$categories.query(on: req.db).all()
+        let context = EditAcronymContext(acronym: acronym,
+                                         categories: categories)
+        return try await req.view.render("createAcronym", context).get()
+    }
+
+    func editAcronymPostHandler(_ req: Request) async throws -> Response {
+        let acronym = try await findAcronym(req)
+        let data = try req.content.decode(CreateAcronymData.self)
+
+        acronym.short = data.short
+        acronym.long = data.long
+
+        let user = try req.auth.require(User.self)
+        acronym.$user.id = try user.requireID()
+
+        try await acronym.save(on: req.db)
+        let id = try acronym.requireID()
+
+        let existingCategories = try await acronym.$categories.query(on: req.db).all()
+        let existingSet = Set(existingCategories.map { $0.name })
+        let newSet = Set(data.categories ?? [])
+        let categoriesToAdd = newSet.subtracting(existingSet)
+        let categoriesToRemove = existingSet.subtracting(newSet)
+
+        for newCategory in categoriesToAdd {
+            try await Category.addCategory(newCategory, to: acronym, on: req)
         }
-    }
-    
-    
-    func editAcronymPostHandler(_ req: Request) throws -> Future<Response> {
-        return try flatMap(to: Response.self,
-                           req.parameters.next(Acronym.self),
-                           req.content.decode(CreateAcronymData.self)
-        ) { acronym, data in
-            acronym.short = data.short
-            acronym.long = data.long
-            
-            
-            let user = try req.requireAuthenticated(User.self)
-            acronym.userID = try user.requireID()
-            
-            return acronym.save(on: req).flatMap(to: Response.self) { savedAcronym in
-                guard let id = savedAcronym.id else {
-                    throw Abort(HTTPResponseStatus.internalServerError)
-                }
-                
-                return try acronym.categories.query(on: req).all()
-                    .flatMap(to: Response.self) { existingCategories in
-                        let existingStringArry = existingCategories.map { $0.name }
-                        
-                        let existingSet = Set<String>(existingStringArry)
-                        let newSet = Set<String>(data.categories ?? [])
-                        
-                        let categoriesToAdd = newSet.subtracting(existingSet)
-                        let categoriesToRemove = existingSet.subtracting(newSet)
-                        
-                        var categoryResults: [Future<Void>] = []
-                        
-                        for newCategory in categoriesToAdd {
-                            categoryResults.append(try Category.addCategory(newCategory, to: acronym, on: req))
-                        }
-                        
-                        for categoryNameToRemove in categoriesToRemove {
-                            let categoryToRemove = existingCategories.first {
-                                $0.name == categoryNameToRemove
-                            }
-                            if let category = categoryToRemove {
-                                categoryResults.append(acronym.categories.detach(category, on: req))
-                            }
-                        }
-                        return categoryResults.flatten(on: req)
-                        .transform(to: req.redirect(to: "/acronyms/\(id)"))
-                }
+        for categoryNameToRemove in categoriesToRemove {
+            if let category = existingCategories.first(where: { $0.name == categoryNameToRemove }) {
+                try await acronym.$categories.detach(category, on: req.db)
             }
         }
+        return req.redirect(to: "/acronyms/\(id)")
     }
-    
-    func deleteAcronymHandler(_ req: Request) throws -> Future<Response> {
-        return try req.parameters.next(Acronym.self).delete(on: req)
-        .transform(to: req.redirect(to: "/"))
+
+    func deleteAcronymHandler(_ req: Request) async throws -> Response {
+        let acronym = try await findAcronym(req)
+        try await acronym.delete(on: req.db)
+        return req.redirect(to: "/")
     }
-    
-    func loginHandler(_ req: Request) throws -> Future<View> {
+
+    func loginHandler(_ req: Request) async throws -> View {
         let context: LoginContext
-        
         if req.query[Bool.self, at: "error"] != nil {
             context = LoginContext(loginError: true)
         } else {
             context = LoginContext()
         }
-        
-        return try req.view().render("login", context)
+        return try await req.view.render("login", context).get()
     }
-    
-    func loginPostHandler(_ req: Request, userData: LoginPostData) throws -> Future<Response> {
-        return User.authenticate(username: userData.username, password: userData.password, using: BCryptDigest(), on: req).map(to: Response.self) {
-            user in
-            
-            guard let user = user else {
-                return req.redirect(to: "/login?error")
-            }
-            
-            try req.authenticateSession(user)
-            return req.redirect(to: "/")
+
+    func loginPostHandler(_ req: Request) async throws -> Response {
+        let userData = try req.content.decode(LoginPostData.self)
+        let user = try await User.query(on: req.db)
+            .filter(\.$username == userData.username)
+            .first()
+        guard let user = user, try Bcrypt.verify(userData.password, created: user.password) else {
+            return req.redirect(to: "/login?error")
         }
-    }
-    
-    func logoutHandler(_ req: Request) throws -> Response {
-        try req.unauthenticate(User.self)
+
+        req.auth.login(user)
+        req.session.authenticate(user)
         return req.redirect(to: "/")
     }
-    
-    func registerHandler(_ req: Request) throws -> Future<View> {
-        
+
+    func logoutHandler(_ req: Request) throws -> Response {
+        req.auth.logout(User.self)
+        req.session.unauthenticate(User.self)
+        return req.redirect(to: "/")
+    }
+
+    func registerHandler(_ req: Request) async throws -> View {
         let context: RegisterContext
         if let message = req.query[String.self, at: "message"] {
             context = RegisterContext(message: message)
         } else {
             context = RegisterContext()
         }
-        
-        return try req.view().render("register", context)
+        return try await req.view.render("register", context).get()
     }
-    
-    func registerPostHandler(_ req: Request, data: RegisterData) throws -> Future<Response> {
+
+    func registerPostHandler(_ req: Request) async throws -> Response {
+        let data = try req.content.decode(RegisterData.self)
         do {
-            try data.validate()
-        } catch(let error) {
-            let redirect: String
-            if let error = error as? ValidationError,
-                let message = error.reason.addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) {
-                redirect = "/register?message=\(message)"
-            } else {
-                redirect = "/register?message=Unknown+error"
+            try RegisterData.validate(content: req)
+            guard data.password == data.confirmPassword else {
+                throw Abort(.badRequest, reason: "passwords don't match")
             }
-            return req.future(req.redirect(to: redirect))
+        } catch let error {
+            let reason: String
+            if let abort = error as? AbortError {
+                reason = abort.reason
+            } else {
+                reason = "Unknown error"
+            }
+            let encoded = reason.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Unknown+error"
+            return req.redirect(to: "/register?message=\(encoded)")
         }
-        
-        let password = try BCrypt.hash(data.password)
+
+        let password = try Bcrypt.hash(data.password)
         var twitterURL: String?
         if let twitter = data.twitterURL, !twitter.isEmpty {
             twitterURL = twitter
         }
         let user = User(name: data.name, username: data.username, password: password, twitterURL: twitterURL)
-        
-        return user.save(on: req).map(to: Response.self) { user in
-            try req.authenticateSession(user)
-            return req.redirect(to: "/")
-        }
+        try await user.save(on: req.db)
+
+        req.auth.login(user)
+        req.session.authenticate(user)
+        return req.redirect(to: "/")
     }
 }

@@ -1,67 +1,90 @@
 import Vapor
-import Crypto
+import Fluent
+
+struct UserCreateData: Content {
+    let name: String
+    let username: String
+    let password: String
+    let twitterURL: String?
+}
+
+struct UserUpdateData: Content {
+    let name: String
+    let username: String
+}
 
 struct UsersController: RouteCollection {
-    func boot(router: Router) throws {
-        let usersGroup = router.grouped("api", "users")
-        
-        usersGroup.get(use: getAllHandler)
-        usersGroup.get(User.parameter, use: getHandler)
-        usersGroup.put(User.parameter, use: updateHandler)
-        usersGroup.delete(User.parameter, use: deleteHandler)
-        usersGroup.get(User.parameter, "acronyms", use: getAcronymsHandler)
-        
-        let basicAuthMiddleware = User.basicAuthMiddleware(using: BCryptDigest())
-        let basicAuthGroup = usersGroup.grouped(basicAuthMiddleware)
+    func boot(routes: RoutesBuilder) throws {
+        let usersGroup = routes.grouped("api", "users")
+
+        let basicAuthMiddleware = User.authenticator()
+        let basicGuardMiddleware = User.guardMiddleware()
+        let basicAuthGroup = usersGroup.grouped(basicAuthMiddleware, basicGuardMiddleware)
         basicAuthGroup.post("login", use: login)
-        
-        
-        let tokenAuthMiddleware = User.tokenAuthMiddleware()
-        let guardAuthMiddleware = User.guardAuthMiddleware()
+
+        let tokenAuthMiddleware = Token.authenticator()
+        let guardAuthMiddleware = User.guardMiddleware()
         let tokenAuthGroup = usersGroup.grouped(tokenAuthMiddleware, guardAuthMiddleware)
-        tokenAuthGroup.post(User.self, use: createHandler)
-        
+        tokenAuthGroup.post(use: createHandler)
+
+        usersGroup.get(use: getAllHandler)
+        usersGroup.get(":userID", "acronyms", use: getAcronymsHandler)
+        usersGroup.get(":userID", use: getHandler)
+        usersGroup.put(":userID", use: updateHandler)
+        usersGroup.delete(":userID", use: deleteHandler)
     }
-    func login(_ req: Request) throws -> Future<Token> {
-        let user = try req.requireAuthenticated(User.self)
+
+    private func findUser(_ req: Request) async throws -> User {
+        guard let id = req.parameters.get("userID", as: UUID.self),
+              let user = try await User.find(id, on: req.db) else {
+            throw Abort(.notFound)
+        }
+        return user
+    }
+
+    func login(_ req: Request) async throws -> Token {
+        let user = try req.auth.require(User.self)
         let token = try Token.generate(for: user)
-        return token.save(on: req)
+        try await token.save(on: req.db)
+        return token
     }
-    
-    func createHandler(_ req: Request, user: User) throws -> Future<User.Public> {
-        user.password = try BCrypt.hash(user.password)
-        return user.save(on: req).convertToPublic()
+
+    func createHandler(_ req: Request) async throws -> User.Public {
+        let data = try req.content.decode(UserCreateData.self)
+        let user = User(name: data.name,
+                        username: data.username,
+                        password: try Bcrypt.hash(data.password),
+                        twitterURL: data.twitterURL)
+        try await user.save(on: req.db)
+        return user.convertToPublic()
     }
-    
-    func getAllHandler(_ req: Request) throws -> Future<[User.Public]> {
-        return User.query(on: req).decode(data: User.Public.self).all()
+
+    func getAllHandler(_ req: Request) async throws -> [User.Public] {
+        let users = try await User.query(on: req.db).all()
+        return users.map { $0.convertToPublic() }
     }
-    
-    func getHandler(_ req: Request) throws -> Future<User.Public> {
-        return try req.parameters.next(User.self).convertToPublic()
+
+    func getHandler(_ req: Request) async throws -> User.Public {
+        return try await findUser(req).convertToPublic()
     }
-    
-    func updateHandler(_ req: Request) throws -> Future<User.Public> {
-        return try flatMap(to: User.Public.self, req.parameters.next(User.self), req.content.decode(User.self)) { (user, updatedUser) -> Future<User.Public> in
-            
-            user.name = updatedUser.name
-            user.username = updatedUser.username
-            
-            return user.save(on: req).convertToPublic()
-        }
+
+    func updateHandler(_ req: Request) async throws -> User.Public {
+        let user = try await findUser(req)
+        let updatedUser = try req.content.decode(UserUpdateData.self)
+        user.name = updatedUser.name
+        user.username = updatedUser.username
+        try await user.save(on: req.db)
+        return user.convertToPublic()
     }
-    
-    func deleteHandler(_ req: Request) throws -> Future<HTTPStatus> {
-        return try req.parameters.next(User.self)
-            .delete(on: req)
-            .transform(to: HTTPStatus.noContent)
+
+    func deleteHandler(_ req: Request) async throws -> HTTPStatus {
+        let user = try await findUser(req)
+        try await user.delete(on: req.db)
+        return .noContent
     }
-    
-    func getAcronymsHandler(_ req: Request) throws -> Future<[Acronym]> {
-        
-        return try req.parameters.next(User.self).flatMap(to: [Acronym].self) { (user) -> Future<[Acronym]> in
-            return try user.acronyms.query(on: req).all()
-        }
+
+    func getAcronymsHandler(_ req: Request) async throws -> [Acronym] {
+        let user = try await findUser(req)
+        return try await user.$acronyms.query(on: req.db).all()
     }
-    
 }

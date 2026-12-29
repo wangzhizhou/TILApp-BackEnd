@@ -1,4 +1,4 @@
-FROM swift:4.1
+FROM swift:6.4-jammy
 
 WORKDIR /package
 

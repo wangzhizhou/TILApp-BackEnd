@@ -6,47 +6,38 @@
 //
 
 import Foundation
+import Fluent
 import Vapor
-import FluentPostgreSQL
-import Authentication
 
-final class Token: Codable {
+final class Token: Model, Content {
+    static let schema = "tokens"
+
+    @ID
     var id: UUID?
+
+    @Field(key: "token")
     var token: String
-    var userID: User.ID
-    
-    init(token: String, userID: User.ID) {
+
+    @Parent(key: "userID")
+    var user: User
+
+    init(token: String, userID: User.IDValue) {
         self.token = token
-        self.userID = userID
+        self.$user.id = userID
     }
-}
 
-extension Token: PostgreSQLUUIDModel  {}
-extension Token: Migration {
-    static func prepare(on conn: PostgreSQLConnection) -> Future<Void> {
-        return Database.create(self, on: conn) { builder in
-            try addProperties(to: builder)
-            builder.reference(from: \.userID, to: \User.id)
-        }
-    }
+    init() {}
 }
-extension Token: Content {}
-
 
 extension Token {
     static func generate(for user: User) throws -> Token {
-        let random = try CryptoRandom().generateData(count: 16)
+        let random = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         return try Token(token: random.base64EncodedString(), userID: user.requireID())
     }
 }
 
-extension Token: Authentication.Token {
-    
-    typealias UserType = User
-    
-    static let userIDKey: UserIDKey = \Token.userID
-}
-
-extension Token: BearerAuthenticatable {
-    static let tokenKey: TokenKey = \Token.token
+extension Token: ModelTokenAuthenticatable {
+    static let valueKey = \Token.$token
+    static let userKey = \Token.$user
+    var isValid: Bool { true }
 }

@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 
 <html lang="en">
@@ -7,14 +6,11 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
                 
-                <!-- Bootstrap CSS -->
+        <!-- Bootstrap CSS -->
         <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/css/bootstrap.min.css" integrity="sha384-MCw98/SFnGE8fJT3GXwEOngsV7Zt27NXFoaoApmYm81iuXoPkFOJwJ8ERdknLPMO" crossorigin="anonymous">
-            #if(title=="Create An Acronym") {
-                <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.5/css/select2.css" />
-            }
-            #if(title=="Edit Acronym"){
-                <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.5/css/select2.css" />
-            }
+        #if(title == "Create An Acronym" || title == "Edit Acronym"):
+            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.5/css/select2.css" />
+        #endif
         <link rel="stylesheet" href="/styles/style.css">
         <title>#(title) | Acronyms</title>
     </head>
@@ -29,49 +25,45 @@
             </button>
             <div class="collapse navbar-collapse" id = "navbarSupportedContent">
                 <ul class="navbar-nav mr-auto">
-                    <li class="nav-item #if(title == "Homepage"){active}">
+                    <li class="nav-item #if(title == "Homepage"):active#endif">
                         <a href="/" class="nav-link">Home</a>
                     </li>
-                    <li class="nav-item #if(title=="All Users"){active}">
+                    <li class="nav-item #if(title == "All Users"):active#endif">
                         <a href="/users" class="nav-link">All Users</a>
                     </li>
-                    <li class="nav-item #if(title=="All Categories"){active}">
+                    <li class="nav-item #if(title == "All Categories"):active#endif">
                         <a href="/categories" class="nav-link">All Categories</a>
                     </li>
-                    <li class="nav-item #if(title=="Create An Acronym"){active}">
+                    <li class="nav-item #if(title == "Create An Acronym"):active#endif">
                         <a href="/acronyms/create" class="nav-link">Create An Acronym</a>
                     </li>
-                    #if(!userLoggedIn) {
-                        <li class="nav-item #if(title == "Register"){active}">
+                    #if(!userLoggedIn):
+                        <li class="nav-item #if(title == "Register"):active#endif">
                             <a href="/register" class="nav-link">Register</a>
                         </li>
-                    }
+                    #endif
                 </ul>
-                #if(userLoggedIn) {
+                #if(userLoggedIn):
                     <form class="form-inline" action="/logout" method="POST">
                     <input class="nav-link btn btn-link" type="submit"
                     value="Log out">
                     </form>
-                }
+                #endif
             </div>
         </nav>
         <div class="container mt-3">
-            #get(content)
+            #import("content")
         </div>
         
         <!-- Optional JavaScript -->
         <!-- jQuery first, then Popper.js, then Bootstrap JS -->
         <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.3.1/jquery.min.js"></script>
         
-        #if(title=="Create An Acronym") {
+        #if(title == "Create An Acronym" || title == "Edit Acronym"):
             <script src="https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.5/js/select2.min.js"></script>
             <script src="/scripts/createAcronym.js"></script>
-        }
-        #if(title == "Edit Acronym"){
-            <script src="https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.5/js/select2.min.js"></script>
-            <script src="/scripts/createAcronym.js"></script>
-        }
-        #if(showCookieMessage) {
+        #endif
+        #if(showCookieMessage):
             <footer id="cookie-footer">
                 <div id="cookieMessage" class="container">
                     <span class="muted">
@@ -81,7 +73,7 @@
                 </div>
             </footer>
             <script src="/scripts/cookies.js"></script>
-        }
+        #endif
         <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js" integrity="sha384-ZMP7rVo3mIykV+2+9J3UJ46jBk0WLaUAdn689aCwoqbBJiSnjAK/l8WvCWPIPm49" crossorigin="anonymous"></script>
         <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/js/bootstrap.min.js" integrity="sha384-ChfqqxuZUCnJSK3+MXmPNIyE6ZbWh2IMqE241rYiqJxyMiZ6OW/JmZQ5stwEULTy" crossorigin="anonymous"></script>
     </body>
